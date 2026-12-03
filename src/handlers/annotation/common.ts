@@ -21,9 +21,6 @@ export interface AnnotationResponse {
   annotationTaskId: number;
   annotatorId: number;
   specimenId: number;
-  morphSpecies: string | null;
-  morphSex: string | null;
-  morphAbdomenStatus: string | null;
   visualSpecies: string | null;
   visualSex: string | null;
   visualAbdomenStatus: string | null;
@@ -60,9 +57,6 @@ export async function formatAnnotationResponse(
     annotationTaskId: annotation.annotationTaskId,
     annotatorId: annotation.annotatorId,
     specimenId: annotation.specimenId,
-    morphSpecies: annotation.morphSpecies ?? null,
-    morphSex: annotation.morphSex ?? null,
-    morphAbdomenStatus: annotation.morphAbdomenStatus ?? null,
     visualSpecies: annotation.visualSpecies ?? null,
     visualSex: annotation.visualSex ?? null,
     visualAbdomenStatus: annotation.visualAbdomenStatus ?? null,
@@ -101,6 +95,9 @@ export async function formatAnnotationResponse(
         shouldProcessFurther: specimen.shouldProcessFurther ?? false,
         expectedImages: specimen.expectedImages,
         molecularSpecies: specimen.molecularSpecies ?? null,
+        morphSpecies: specimen.morphSpecies ?? null,
+        morphSex: specimen.morphSex ?? null,
+        morphAbdomenStatus: specimen.morphAbdomenStatus ?? null,
         images: [],
         thumbnailImage: null,
       };

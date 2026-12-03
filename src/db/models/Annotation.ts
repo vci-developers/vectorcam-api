@@ -9,9 +9,6 @@ class Annotation extends Model {
   declare annotationTaskId: number;
   declare annotatorId: number;
   declare specimenId: number;
-  declare morphSpecies?: string;
-  declare morphSex?: string;
-  declare morphAbdomenStatus?: string;
   declare visualSpecies?: string;
   declare visualSex?: string;
   declare visualAbdomenStatus?: string;
@@ -55,21 +52,6 @@ Annotation.init(
         key: 'id',
       },
       field: 'specimen_id',
-    },
-    morphSpecies: {
-      type: DataTypes.STRING(255),
-      allowNull: true,
-      field: 'morph_species',
-    },
-    morphSex: {
-      type: DataTypes.STRING(50),
-      allowNull: true,
-      field: 'morph_sex',
-    },
-    morphAbdomenStatus: {
-      type: DataTypes.STRING(100),
-      allowNull: true,
-      field: 'morph_abdomen_status',
     },
     visualSpecies: {
       type: DataTypes.STRING(255),

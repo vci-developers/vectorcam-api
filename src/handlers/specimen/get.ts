@@ -42,6 +42,9 @@ export const schema = {
         shouldProcessFurther: { type: 'boolean' },
         expectedImages: { type: 'number' },
         molecularSpecies: { type: ['string', 'null'] },
+        morphSpecies: { type: ['string', 'null'] },
+        morphSex: { type: ['string', 'null'] },
+        morphAbdomenStatus: { type: ['string', 'null'] },
         images: {
           type: 'array',
           items: {

@@ -210,9 +210,6 @@ export async function exportAnnotationsCSV(
       'AnnotationTaskStatus',
       'AnnotatorID',
       'AnnotatorEmail',
-      'MorphSpecies',
-      'MorphSex',
-      'MorphAbdomenStatus',
       'VisualSpecies',
       'VisualSex',
       'VisualAbdomenStatus',
@@ -226,6 +223,9 @@ export async function exportAnnotationsCSV(
       'SpecimenID',
       'SessionID',
       'SpecimenCreatedAt',
+      'MorphSpecies',
+      'MorphSex',
+      'MorphAbdomenStatus',
       
       // Thumbnail image fields
       'ThumbnailImageID',
@@ -289,9 +289,6 @@ export async function exportAnnotationsCSV(
         escapeCSVField(annotationTask?.status),
         escapeCSVField(annotation.annotatorId),
         escapeCSVField(annotator?.email),
-        escapeCSVField(annotation.morphSpecies),
-        escapeCSVField(annotation.morphSex),
-        escapeCSVField(annotation.morphAbdomenStatus),
         escapeCSVField(annotation.visualSpecies),
         escapeCSVField(annotation.visualSex),
         escapeCSVField(annotation.visualAbdomenStatus),
@@ -305,6 +302,9 @@ export async function exportAnnotationsCSV(
         escapeCSVField(specimen?.specimenId),
         escapeCSVField(specimen?.sessionId),
         escapeCSVField(specimen?.createdAt ? specimen.createdAt.toISOString() : null),
+        escapeCSVField(specimen?.morphSpecies),
+        escapeCSVField(specimen?.morphSex),
+        escapeCSVField(specimen?.morphAbdomenStatus),
         
         // Thumbnail image fields
         escapeCSVField(thumbnailImage?.id),

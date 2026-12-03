@@ -29,6 +29,9 @@ export const schema = {
       shouldProcessFurther: { type: 'boolean' },
       expectedImages: { type: 'number' },
       molecularSpecies: { type: ['string', 'null'], maxLength: 255 },
+      morphSpecies: { type: ['string', 'null'], maxLength: 255 },
+      morphSex: { type: ['string', 'null'], maxLength: 50 },
+      morphAbdomenStatus: { type: ['string', 'null'], maxLength: 100 },
     }
   },
   response: {
@@ -64,6 +67,9 @@ export const schema = {
             shouldProcessFurther: { type: 'boolean' },
             expectedImages: { type: 'number' },
             molecularSpecies: { type: ['string', 'null'] },
+            morphSpecies: { type: ['string', 'null'] },
+            morphSex: { type: ['string', 'null'] },
+            morphAbdomenStatus: { type: ['string', 'null'] },
             thumbnailImage: {
               anyOf: [
                 { type: 'null' },
@@ -94,12 +100,34 @@ export const schema = {
 };
 
 export async function updateSessionSpecimen(
-  request: FastifyRequest<{ Params: { session_id: string; specimen_id: string }; Body: { specimenId?: string; sessionUnitId?: number | null; thumbnailImageId?: number; shouldProcessFurther?: boolean; expectedImages?: number; molecularSpecies?: string | null } }>,
+  request: FastifyRequest<{
+    Params: { session_id: string; specimen_id: string };
+    Body: {
+      specimenId?: string;
+      sessionUnitId?: number | null;
+      thumbnailImageId?: number;
+      shouldProcessFurther?: boolean;
+      expectedImages?: number;
+      molecularSpecies?: string | null;
+      morphSpecies?: string | null;
+      morphSex?: string | null;
+      morphAbdomenStatus?: string | null;
+    };
+  }>,
   reply: FastifyReply
 ) {
   const { session_id, specimen_id } = request.params;
-  const { specimenId, sessionUnitId, thumbnailImageId, shouldProcessFurther, expectedImages, molecularSpecies } =
-    request.body;
+  const {
+    specimenId,
+    sessionUnitId,
+    thumbnailImageId,
+    shouldProcessFurther,
+    expectedImages,
+    molecularSpecies,
+    morphSpecies,
+    morphSex,
+    morphAbdomenStatus,
+  } = request.body;
   try {
     // Fetch session first
     const session = await findSession(session_id);
@@ -143,6 +171,9 @@ export async function updateSessionSpecimen(
       shouldProcessFurther: shouldProcessFurther !== undefined ? shouldProcessFurther : specimen.shouldProcessFurther,
       expectedImages: expectedImages !== undefined ? expectedImages : specimen.expectedImages,
       molecularSpecies: molecularSpecies !== undefined ? molecularSpecies : specimen.molecularSpecies,
+      morphSpecies: morphSpecies !== undefined ? morphSpecies : specimen.morphSpecies,
+      morphSex: morphSex !== undefined ? morphSex : specimen.morphSex,
+      morphAbdomenStatus: morphAbdomenStatus !== undefined ? morphAbdomenStatus : specimen.morphAbdomenStatus,
     });
     const updated = await specimen.reload();
     const formatted = await formatSpecimenResponse(updated, false);

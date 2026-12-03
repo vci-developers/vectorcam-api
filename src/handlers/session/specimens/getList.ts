@@ -48,6 +48,9 @@ export const schema = {
               shouldProcessFurther: { type: 'boolean' },
               expectedImages: { type: 'number' },
               molecularSpecies: { type: ['string', 'null'] },
+              morphSpecies: { type: ['string', 'null'] },
+              morphSex: { type: ['string', 'null'] },
+              morphAbdomenStatus: { type: ['string', 'null'] },
               thumbnailImage: {
                 anyOf: [
                   { type: 'null' },
@@ -111,6 +114,9 @@ export async function getSessionSpecimens(
         shouldProcessFurther: formatted.shouldProcessFurther,
         expectedImages: formatted.expectedImages,
         molecularSpecies: formatted.molecularSpecies,
+        morphSpecies: formatted.morphSpecies,
+        morphSex: formatted.morphSex,
+        morphAbdomenStatus: formatted.morphAbdomenStatus,
         thumbnailImage: formatted.thumbnailImage,
       };
     }));

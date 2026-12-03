@@ -13,6 +13,9 @@ class Specimen extends Model {
   declare shouldProcessFurther: boolean;
   declare expectedImages: number;
   declare molecularSpecies: string | null;
+  declare morphSpecies: string | null;
+  declare morphSex: string | null;
+  declare morphAbdomenStatus: string | null;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -73,6 +76,21 @@ Specimen.init(
       type: DataTypes.STRING(255),
       allowNull: true,
       field: 'molecular_species',
+    },
+    morphSpecies: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      field: 'morph_species',
+    },
+    morphSex: {
+      type: DataTypes.STRING(50),
+      allowNull: true,
+      field: 'morph_sex',
+    },
+    morphAbdomenStatus: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+      field: 'morph_abdomen_status',
     },
   },
   {

@@ -217,6 +217,9 @@ export interface SpecimenResponse {
   shouldProcessFurther: boolean;
   expectedImages: number;
   molecularSpecies: string | null;
+  morphSpecies: string | null;
+  morphSex: string | null;
+  morphAbdomenStatus: string | null;
   images: Array<ImageResponse>;
   thumbnailImage: ImageResponse | null;
 }
@@ -331,6 +334,9 @@ export function formatSpecimenResponseFromImages(specimen: Specimen, images: Spe
     shouldProcessFurther: specimen.shouldProcessFurther,
     expectedImages: specimen.expectedImages,
     molecularSpecies: specimen.molecularSpecies ?? null,
+    morphSpecies: specimen.morphSpecies ?? null,
+    morphSex: specimen.morphSex ?? null,
+    morphAbdomenStatus: specimen.morphAbdomenStatus ?? null,
     images: imagesToReturn,
     thumbnailImage: thumbnailImageObj,
   };
@@ -379,6 +385,9 @@ export async function formatSpecimenResponse(specimen: Specimen, allImages: bool
     shouldProcessFurther: specimen.shouldProcessFurther,
     expectedImages: specimen.expectedImages,
     molecularSpecies: specimen.molecularSpecies ?? null,
+    morphSpecies: specimen.morphSpecies ?? null,
+    morphSex: specimen.morphSex ?? null,
+    morphAbdomenStatus: specimen.morphAbdomenStatus ?? null,
     images: imagesToReturn,
     thumbnailImage: thumbnailImageObj,
   };

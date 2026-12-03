@@ -8,9 +8,6 @@ interface UpdateAnnotationParams {
 }
 
 interface UpdateAnnotationBody {
-  morphSpecies?: string;
-  morphSex?: string;
-  morphAbdomenStatus?: string;
   visualSpecies?: string;
   visualSex?: string;
   visualAbdomenStatus?: string;
@@ -38,9 +35,6 @@ export const schema = {
   body: {
     type: 'object',
     properties: {
-      morphSpecies: { type: 'string', maxLength: 255 },
-      morphSex: { type: 'string', maxLength: 50 },
-      morphAbdomenStatus: { type: 'string', maxLength: 100 },
       visualSpecies: { type: 'string', maxLength: 255 },
       visualSex: { type: 'string', maxLength: 50 },
       visualAbdomenStatus: { type: 'string', maxLength: 100 },
@@ -62,9 +56,6 @@ export const schema = {
             annotationTaskId: { type: 'number' },
             annotatorId: { type: 'number' },
             specimenId: { type: 'number' },
-            morphSpecies: { type: ['string', 'null'] },
-            morphSex: { type: ['string', 'null'] },
-            morphAbdomenStatus: { type: ['string', 'null'] },
             visualSpecies: { type: ['string', 'null'] },
             visualSex: { type: ['string', 'null'] },
             visualAbdomenStatus: { type: ['string', 'null'] },

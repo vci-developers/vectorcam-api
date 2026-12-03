@@ -54,9 +54,6 @@ export const schema = {
               annotationTaskId: { type: 'number' },
               annotatorId: { type: 'number' },
               specimenId: { type: 'number' },
-              morphSpecies: { type: ['string', 'null'] },
-              morphSex: { type: ['string', 'null'] },
-              morphAbdomenStatus: { type: ['string', 'null'] },
               visualSpecies: { type: ['string', 'null'] },
               visualSex: { type: ['string', 'null'] },
               visualAbdomenStatus: { type: ['string', 'null'] },
@@ -113,6 +110,9 @@ export const schema = {
                   },
                   thumbnailUrl: { type: ['string', 'null'] },
                   thumbnailImageId: { type: ['number', 'null'] },
+                  morphSpecies: { type: ['string', 'null'] },
+                  morphSex: { type: ['string', 'null'] },
+                  morphAbdomenStatus: { type: ['string', 'null'] },
                   thumbnailImage: {
                     type: ['object', 'null'],
                     properties: {
