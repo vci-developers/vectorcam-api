@@ -364,12 +364,21 @@ async function fetchDHIS2SiteData(): Promise<SiteConfig[]> {
         console.log(`  District: ${district}, Sub County: ${subCounty}, Parish: ${parish}`);
         
         // Fetch TEIs for this org unit
+        const teiQuery = new URLSearchParams({
+          orgUnit: targetOrgUnit.id,
+          program: config.dhis2.programId,
+          paging: 'false',
+          fields: 'trackedEntity,attributes[attribute,value,displayName,code]',
+        });
         const teiData = await httpsRequest(
-          `${config.dhis2.baseUrl}/api/trackedEntityInstances.json?ou=${targetOrgUnit.id}&program=${config.dhis2.programId}&fields=trackedEntityInstance,attributes[attribute,value,displayName,code]&paging=false`,
+          `${config.dhis2.baseUrl}/api/tracker/trackedEntities?${teiQuery}`,
           authHeader
         ) as any;
-        
-        const teis = teiData.trackedEntityInstances || [];
+
+        const teis = (teiData.trackedEntities || []).map((tei: { trackedEntity: string; attributes?: unknown[] }) => ({
+          trackedEntityInstance: tei.trackedEntity,
+          attributes: tei.attributes,
+        }));
         console.log(`  Found ${teis.length} TEIs`);
         
         // Create exactly 4 sites per health center

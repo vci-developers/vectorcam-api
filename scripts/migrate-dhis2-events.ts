@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'fs/promises';
 import { join } from 'path';
 import sequelize from '../src/db';
 import { Dhis2SyncEvent, Site } from '../src/db/models';
+import { extractEventIdFromTrackerImport, toTrackerOccurredAt } from '../src/services/dhis2.service';
 
 interface Dhis2Config {
   baseUrl: string;
@@ -232,8 +233,8 @@ class Dhis2Client {
 
   async getEvent(eventId: string): Promise<SourceEvent | null> {
     const response = await fetch(
-      `${this.config.baseUrl}/api/events/${encodeURIComponent(eventId)}.json` +
-        '?fields=event,program,programStage,orgUnit,trackedEntityInstance,eventDate,status,dataValues[dataElement,value]',
+      `${this.config.baseUrl}/api/tracker/events/${encodeURIComponent(eventId)}` +
+        '?fields=event,program,programStage,orgUnit,trackedEntity,occurredAt,status,dataValues[dataElement,value]',
       {
         headers: {
           Authorization: this.authHeader,
@@ -248,12 +249,31 @@ class Dhis2Client {
         `GET event ${eventId} failed (${response.status}): ${await response.text()}`
       );
     }
-    return response.json() as Promise<SourceEvent>;
+    const raw = (await response.json()) as {
+      event: string;
+      program: string;
+      programStage: string;
+      orgUnit: string;
+      trackedEntity: string;
+      occurredAt: string;
+      status: string;
+      dataValues: Array<{ dataElement: string; value: string | number | boolean }>;
+    };
+    return {
+      event: raw.event,
+      program: raw.program,
+      programStage: raw.programStage,
+      orgUnit: raw.orgUnit,
+      trackedEntityInstance: raw.trackedEntity,
+      eventDate: raw.occurredAt.split('T')[0],
+      status: raw.status,
+      dataValues: raw.dataValues,
+    };
   }
 
   async eventExists(eventId: string): Promise<boolean> {
     const response = await fetch(
-      `${this.config.baseUrl}/api/events/${encodeURIComponent(eventId)}.json?fields=event`,
+      `${this.config.baseUrl}/api/tracker/events/${encodeURIComponent(eventId)}?fields=event`,
       { headers: { Authorization: this.authHeader } }
     );
     if (response.status === 404) return false;
@@ -307,45 +327,85 @@ class Dhis2Client {
       throw this.dhis2Error('House Number tracked entity attribute not found');
     }
 
+    const query = new URLSearchParams({
+      orgUnit: orgUnitId,
+      program: this.config.programId,
+      filter: `${attribute.id}:eq:${houseNumber}`,
+      pageSize: '2',
+      fields: 'trackedEntity,orgUnit',
+    });
     const data = await this.request<{
-      trackedEntityInstances: Array<{
-        trackedEntityInstance: string;
+      trackedEntities: Array<{
+        trackedEntity: string;
         orgUnit: string;
       }>;
-    }>(
-      `/api/trackedEntityInstances.json?ou=${encodeURIComponent(orgUnitId)}` +
-        `&program=${encodeURIComponent(this.config.programId)}` +
-        `&filter=${encodeURIComponent(attribute.id)}:eq:${encodeURIComponent(houseNumber)}` +
-        '&fields=trackedEntityInstance,orgUnit&paging=false'
-    );
-    if (data.trackedEntityInstances.length > 1) {
+    }>(`/api/tracker/trackedEntities?${query}`);
+    if (data.trackedEntities.length > 1) {
       throw this.dhis2Error(
         `Multiple TEIs found for org unit ${orgUnitId}, house ${houseNumber}`
       );
     }
-    return data.trackedEntityInstances[0] ?? null;
+    const tei = data.trackedEntities[0];
+    return tei
+      ? {
+          trackedEntityInstance: tei.trackedEntity,
+          orgUnit: tei.orgUnit,
+        }
+      : null;
   }
 
   async getExistingEvent(
     teiId: string,
     eventDate: string
   ): Promise<{ event: string; eventDate: string } | null> {
-    const data = await this.request<{ events?: Array<{ event: string; eventDate: string }> }>(
-      `/api/events.json?trackedEntityInstance=${encodeURIComponent(teiId)}` +
-        `&programStage=${encodeURIComponent(this.config.programStageId)}` +
-        `&startDate=${encodeURIComponent(eventDate)}&endDate=${encodeURIComponent(eventDate)}` +
-        '&fields=event,eventDate&paging=false'
-    );
-    return data.events?.[0] ?? null;
+    const query = new URLSearchParams({
+      trackedEntity: teiId,
+      programStage: this.config.programStageId,
+      occurredAfter: toTrackerOccurredAt(eventDate),
+      occurredBefore: toTrackerOccurredAt(eventDate),
+      pageSize: '5',
+      fields: 'event,occurredAt',
+    });
+    const data = await this.request<{
+      events?: Array<{ event: string; occurredAt?: string }>;
+    }>(`/api/tracker/events?${query}`);
+    const event = data.events?.[0];
+    if (!event) {
+      return null;
+    }
+    return {
+      event: event.event,
+      eventDate: event.occurredAt?.split('T')[0] ?? eventDate,
+    };
   }
 
   async createEvent(payload: Record<string, unknown>): Promise<string> {
-    const data = await this.request<{
-      response?: { importSummaries?: Array<{ reference?: string }> };
-    }>('/api/events', { method: 'POST', body: payload });
-    const eventId = data.response?.importSummaries?.[0]?.reference;
+    const eventDate = String(payload.eventDate ?? '');
+    const importBody = {
+      events: [
+        {
+          program: payload.program,
+          programStage: payload.programStage,
+          orgUnit: payload.orgUnit,
+          trackedEntity: payload.trackedEntityInstance,
+          occurredAt: toTrackerOccurredAt(eventDate),
+          status: payload.status,
+          dataValues: payload.dataValues,
+        },
+      ],
+    };
+    const query = new URLSearchParams({
+      async: 'false',
+      importMode: 'COMMIT',
+      importStrategy: 'CREATE',
+    });
+    const data = await this.request<Record<string, unknown>>(`/api/tracker?${query}`, {
+      method: 'POST',
+      body: importBody,
+    });
+    const eventId = extractEventIdFromTrackerImport(data);
     if (!eventId) {
-      throw this.dhis2Error('POST /api/events succeeded but response had no event id');
+      throw this.dhis2Error('POST /api/tracker succeeded but response had no event id');
     }
     return eventId;
   }

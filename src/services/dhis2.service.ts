@@ -50,7 +50,10 @@ function isDhis2ConflictDoesNotExistError(error: unknown, entityLabel: string): 
 }
 
 export function isStaleTrackedEntityInstanceError(error: unknown): boolean {
-  return isDhis2ConflictDoesNotExistError(error, 'Tracked entity instance');
+  return (
+    isDhis2ConflictDoesNotExistError(error, 'Tracked entity instance') ||
+    isDhis2ConflictDoesNotExistError(error, 'Tracked entity')
+  );
 }
 
 export function isStaleOrganisationUnitError(error: unknown): boolean {
@@ -73,8 +76,120 @@ export function isDhis2EventNotFoundError(error: unknown): boolean {
     return true;
   }
   const isEventRequest =
-    message.includes('Failed to update event') || message.includes('Failed to fetch event');
+    message.includes('Failed to update event') ||
+    message.includes('Failed to fetch event') ||
+    message.includes('Failed to fetch tracker event');
   return isEventRequest && (message.includes('HTTP 404') || message.includes('[404]'));
+}
+
+export interface TrackerImportResponse {
+  status?: string;
+  validationReport?: {
+    errorReports?: Array<{ message?: string; errorCode?: string }>;
+    warningReports?: unknown[];
+  };
+  bundleReport?: {
+    typeReportMap?: {
+      EVENT?: {
+        objectReports?: Array<{ uid?: string; errorReports?: unknown[] }>;
+      };
+    };
+  };
+  response?: {
+    importSummaries?: Array<{ reference?: string }>;
+  };
+}
+
+export function toTrackerOccurredAt(eventDate: string): string {
+  if (eventDate.includes('T')) {
+    return eventDate;
+  }
+  return `${eventDate}T00:00:00.000`;
+}
+
+export function mapTrackerTrackedEntityToTei(raw: {
+  trackedEntity: string;
+  orgUnit: string;
+  attributes?: Array<{ attribute: string; value: string; displayName?: string }>;
+}): TrackedEntityInstance {
+  return {
+    trackedEntityInstance: raw.trackedEntity,
+    orgUnit: raw.orgUnit,
+    attributes: raw.attributes ?? [],
+  };
+}
+
+function normalizeCachedTei(cached: unknown): TrackedEntityInstance | null {
+  if (!cached || typeof cached !== 'object') {
+    return null;
+  }
+  const record = cached as Record<string, unknown>;
+  if (typeof record.trackedEntityInstance === 'string' && typeof record.orgUnit === 'string') {
+    return cached as TrackedEntityInstance;
+  }
+  if (typeof record.trackedEntity === 'string' && typeof record.orgUnit === 'string') {
+    return mapTrackerTrackedEntityToTei(
+      cached as {
+        trackedEntity: string;
+        orgUnit: string;
+        attributes?: Array<{ attribute: string; value: string; displayName?: string }>;
+      }
+    );
+  }
+  return null;
+}
+
+export function extractEventIdFromTrackerImport(importResult: unknown): string | null {
+  if (!importResult || typeof importResult !== 'object') {
+    return null;
+  }
+  const legacy = (importResult as TrackerImportResponse).response?.importSummaries?.[0]?.reference;
+  if (legacy) {
+    return legacy;
+  }
+  const eventReports = (importResult as TrackerImportResponse).bundleReport?.typeReportMap?.EVENT
+    ?.objectReports;
+  const uid = eventReports?.find((report) => report.uid)?.uid;
+  return uid ?? null;
+}
+
+function buildTrackerEventBody(
+  event: Partial<Event> & Pick<Event, 'trackedEntityInstance' | 'eventDate'>,
+  eventId?: string,
+  enrollment?: string
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    program: event.program,
+    programStage: event.programStage,
+    orgUnit: event.orgUnit,
+    trackedEntity: event.trackedEntityInstance,
+    occurredAt: toTrackerOccurredAt(event.eventDate),
+    status: event.status,
+    dataValues: event.dataValues,
+  };
+  if (eventId) {
+    body.event = eventId;
+  }
+  if (enrollment) {
+    body.enrollment = enrollment;
+  }
+  return body;
+}
+
+function assertTrackerImportOk(body: TrackerImportResponse, action: string): void {
+  const errors = body.validationReport?.errorReports ?? [];
+  const eventObjectErrors =
+    body.bundleReport?.typeReportMap?.EVENT?.objectReports?.flatMap(
+      (report) => (report.errorReports as Array<{ message?: string }> | undefined) ?? []
+    ) ?? [];
+  const messages = [...errors, ...eventObjectErrors]
+    .map((entry) => entry.message)
+    .filter((message): message is string => Boolean(message));
+
+  if (body.status === 'ERROR' || messages.length > 0) {
+    const detail = messages.length > 0 ? messages.join('; ') : 'tracker import returned ERROR';
+    throw new Error(`Failed to ${action}: ${detail}`);
+  }
 }
 
 export interface Dhis2ErrorLog {
@@ -321,9 +436,10 @@ class DHIS2Service {
       options.signal?.throwIfAborted();
 
       if (!options.bypassCache) {
-        const cached = await this.getFromCache<TrackedEntityInstance>('tei', houseNumber);
-        if (cached) {
-          return cached;
+        const cached = await this.getFromCache<unknown>('tei', houseNumber);
+        const normalized = normalizeCachedTei(cached);
+        if (normalized) {
+          return normalized;
         }
       }
 
@@ -358,9 +474,16 @@ class DHIS2Service {
 
       const houseNumberAttributeId = attributesData.trackedEntityAttributes[0].id;
 
-      // Search for TEI
+      const teiQuery = new URLSearchParams({
+        orgUnit: orgUnitId,
+        program: config.dhis2.programId,
+        filter: `${houseNumberAttributeId}:eq:${houseNumber}`,
+        pageSize: '2',
+        fields: 'trackedEntity,orgUnit,attributes[attribute,value,displayName]',
+      });
+
       const teiResponse = await fetch(
-        `${this.baseUrl}/api/trackedEntityInstances.json?ou=${orgUnitId}&program=${config.dhis2.programId}&filter=${houseNumberAttributeId}:eq:${encodeURIComponent(houseNumber)}&fields=trackedEntityInstance,orgUnit,attributes[attribute,value,displayName]&paging=false`,
+        `${this.baseUrl}/api/tracker/trackedEntities?${teiQuery}`,
         {
           headers: {
             Authorization: this.authHeader,
@@ -371,16 +494,28 @@ class DHIS2Service {
       );
 
       if (!teiResponse.ok) {
-        throw new Error(`Failed to search TEI: ${teiResponse.statusText}`);
+        await throwDhis2HttpError(teiResponse, 'search tracked entities');
       }
 
-      const teiData = await teiResponse.json() as any;
+      const teiData = (await teiResponse.json()) as {
+        trackedEntities?: Array<{
+          trackedEntity: string;
+          orgUnit: string;
+          attributes?: Array<{ attribute: string; value: string; displayName?: string }>;
+        }>;
+      };
 
-      if (!teiData.trackedEntityInstances || teiData.trackedEntityInstances.length === 0) {
+      if (!teiData.trackedEntities || teiData.trackedEntities.length === 0) {
         return null;
       }
 
-      const tei = teiData.trackedEntityInstances[0];
+      if (teiData.trackedEntities.length > 1) {
+        throw new Error(
+          `Multiple tracked entities found for org unit "${orgUnitName}" and house number "${houseNumber}"`
+        );
+      }
+
+      const tei = mapTrackerTrackedEntityToTei(teiData.trackedEntities[0]);
 
       await this.saveToCache('tei', houseNumber, tei);
 
@@ -455,31 +590,150 @@ class DHIS2Service {
     return map;
   }
 
+  private async getTrackerEventEnrollment(
+    eventId: string,
+    options: DHIS2RequestOptions = {}
+  ): Promise<string | null> {
+    options.signal?.throwIfAborted();
+
+    const response = await fetch(
+      `${this.baseUrl}/api/tracker/events/${encodeURIComponent(eventId)}?fields=enrollment`,
+      {
+        headers: {
+          Authorization: this.authHeader,
+          'Content-Type': 'application/json',
+        },
+        signal: options.signal,
+      }
+    );
+
+    if (response.status === 404) {
+      return null;
+    }
+
+    if (!response.ok) {
+      await throwDhis2HttpError(response, 'fetch tracker event enrollment');
+    }
+
+    const data = (await response.json()) as { enrollment?: string };
+    return data.enrollment ?? null;
+  }
+
+  private async resolveEnrollmentForTrackedEntity(
+    trackedEntityId: string,
+    programId: string,
+    orgUnitId: string | undefined,
+    options: DHIS2RequestOptions = {}
+  ): Promise<string> {
+    options.signal?.throwIfAborted();
+
+    const query = new URLSearchParams({
+      trackedEntity: trackedEntityId,
+      program: programId,
+      fields: 'enrollment,orgUnit,status',
+      pageSize: '20',
+    });
+
+    const response = await fetch(`${this.baseUrl}/api/tracker/enrollments?${query}`, {
+      headers: {
+        Authorization: this.authHeader,
+        'Content-Type': 'application/json',
+      },
+      signal: options.signal,
+    });
+
+    if (!response.ok) {
+      await throwDhis2HttpError(response, 'resolve enrollment');
+    }
+
+    const data = (await response.json()) as {
+      enrollments?: Array<{ enrollment: string; orgUnit?: string; status?: string }>;
+    };
+
+    const enrollments = data.enrollments ?? [];
+    if (enrollments.length === 0) {
+      throw new Error(
+        `No DHIS2 enrollment found for tracked entity ${trackedEntityId} in program ${programId}`
+      );
+    }
+
+  const sameOrgUnit =
+    orgUnitId != null
+      ? enrollments.filter((entry) => entry.orgUnit === orgUnitId)
+      : enrollments;
+    const candidates = sameOrgUnit.length > 0 ? sameOrgUnit : enrollments;
+    const active = candidates.find((entry) => entry.status === 'ACTIVE');
+    return (active ?? candidates[0]).enrollment;
+  }
+
+  private async importTrackerEvents(
+    events: Array<Record<string, unknown>>,
+    importStrategy: 'CREATE' | 'UPDATE' | 'CREATE_AND_UPDATE',
+    action: string,
+    options: DHIS2RequestOptions = {}
+  ): Promise<TrackerImportResponse> {
+    options.signal?.throwIfAborted();
+
+    const query = new URLSearchParams({
+      async: 'false',
+      importMode: 'COMMIT',
+      importStrategy,
+    });
+
+    const response = await fetch(`${this.baseUrl}/api/tracker?${query}`, {
+      method: 'POST',
+      headers: {
+        Authorization: this.authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ events }),
+      signal: options.signal,
+    });
+
+    const bodyText = await response.text();
+    let body: TrackerImportResponse = {};
+    if (bodyText) {
+      try {
+        body = JSON.parse(bodyText) as TrackerImportResponse;
+      } catch {
+        body = {};
+      }
+    }
+
+    if (!response.ok) {
+      const detail = bodyText.trim();
+      throw new Dhis2HttpError({
+        action,
+        httpStatus: response.status,
+        httpStatusText: response.statusText,
+        responseBodyRaw: bodyText,
+        responseBody: body,
+        message: `Failed to ${action}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}${detail ? ` — ${detail}` : ''}`,
+      });
+    }
+
+    assertTrackerImportOk(body, action);
+    return body;
+  }
+
   /**
    * Create or update an event for a tracked entity instance
    */
-  async createEvent(event: Event, options: DHIS2RequestOptions = {}): Promise<any> {
+  async createEvent(event: Event, options: DHIS2RequestOptions = {}): Promise<TrackerImportResponse> {
     try {
       options.signal?.throwIfAborted();
-
-      const response = await fetch(
-        `${this.baseUrl}/api/events`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: this.authHeader,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(event),
-          signal: options.signal,
-        }
+      const enrollment = await this.resolveEnrollmentForTrackedEntity(
+        event.trackedEntityInstance,
+        event.program,
+        event.orgUnit,
+        options
       );
-
-      if (!response.ok) {
-        await throwDhis2HttpError(response, 'create event');
-      }
-
-      return await response.json();
+      return await this.importTrackerEvents(
+        [buildTrackerEventBody(event, undefined, enrollment)],
+        'CREATE',
+        'create event',
+        options
+      );
     } catch (error) {
       console.error('Error creating event:', error);
       throw error;
@@ -497,28 +751,45 @@ class DHIS2Service {
     try {
       options.signal?.throwIfAborted();
 
-      const response = await fetch(
-        `${this.baseUrl}/api/events.json?trackedEntityInstance=${teiId}&programStage=${config.dhis2.programStageId}&startDate=${eventDate}&endDate=${eventDate}&fields=event,eventDate,dataValues[dataElement,value]&paging=false`,
-        {
-          headers: {
-            Authorization: this.authHeader,
-            'Content-Type': 'application/json',
-          },
-          signal: options.signal,
-        }
-      );
+      const query = new URLSearchParams({
+        trackedEntity: teiId,
+        programStage: config.dhis2.programStageId,
+        occurredAfter: toTrackerOccurredAt(eventDate),
+        occurredBefore: toTrackerOccurredAt(eventDate),
+        pageSize: '5',
+        fields: 'event,occurredAt,dataValues[dataElement,value]',
+      });
+
+      const response = await fetch(`${this.baseUrl}/api/tracker/events?${query}`, {
+        headers: {
+          Authorization: this.authHeader,
+          'Content-Type': 'application/json',
+        },
+        signal: options.signal,
+      });
 
       if (!response.ok) {
         await throwDhis2HttpError(response, 'fetch existing events');
       }
 
-      const data = await response.json() as any;
+      const data = (await response.json()) as {
+        events?: Array<{
+          event: string;
+          occurredAt?: string;
+          dataValues?: Array<{ dataElement: string; value: string }>;
+        }>;
+      };
 
       if (!data.events || data.events.length === 0) {
         return null;
       }
 
-      return data.events[0];
+      const match = data.events[0];
+      return {
+        event: match.event,
+        eventDate: match.occurredAt?.split('T')[0] ?? eventDate,
+        dataValues: match.dataValues,
+      };
     } catch (error) {
       console.error('Error fetching existing event:', error);
       throw error;
@@ -533,7 +804,7 @@ class DHIS2Service {
     options.signal?.throwIfAborted();
 
     const response = await fetch(
-      `${this.baseUrl}/api/events/${encodeURIComponent(eventId)}.json?fields=event`,
+      `${this.baseUrl}/api/tracker/events/${encodeURIComponent(eventId)}?fields=event`,
       {
         headers: {
           Authorization: this.authHeader,
@@ -548,7 +819,7 @@ class DHIS2Service {
     }
 
     if (!response.ok) {
-      await throwDhis2HttpError(response, 'fetch event');
+      await throwDhis2HttpError(response, 'fetch tracker event');
     }
 
     return true;
@@ -561,28 +832,44 @@ class DHIS2Service {
     eventId: string,
     event: Partial<Event>,
     options: DHIS2RequestOptions = {}
-  ): Promise<any> {
+  ): Promise<TrackerImportResponse> {
     try {
       options.signal?.throwIfAborted();
 
-      const response = await fetch(
-        `${this.baseUrl}/api/events/${eventId}`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: this.authHeader,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(event),
-          signal: options.signal,
-        }
-      );
-
-      if (!response.ok) {
-        await throwDhis2HttpError(response, 'update event');
+      if (!event.program || !event.programStage || !event.orgUnit || !event.trackedEntityInstance || !event.eventDate) {
+        throw new Error('updateEvent requires program, programStage, orgUnit, trackedEntityInstance, and eventDate');
       }
 
-      return await response.json();
+      let enrollment = await this.getTrackerEventEnrollment(eventId, options);
+      if (!enrollment) {
+        enrollment = await this.resolveEnrollmentForTrackedEntity(
+          event.trackedEntityInstance,
+          event.program,
+          event.orgUnit,
+          options
+        );
+      }
+
+      return await this.importTrackerEvents(
+        [
+          buildTrackerEventBody(
+            {
+              program: event.program,
+              programStage: event.programStage,
+              orgUnit: event.orgUnit,
+              trackedEntityInstance: event.trackedEntityInstance,
+              eventDate: event.eventDate,
+              status: event.status ?? 'COMPLETED',
+              dataValues: event.dataValues ?? [],
+            },
+            eventId,
+            enrollment
+          ),
+        ],
+        'UPDATE',
+        'update event',
+        options
+      );
     } catch (error) {
       console.error('Error updating event:', error);
       throw error;

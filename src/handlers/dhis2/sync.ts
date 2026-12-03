@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import {
     dhis2Service,
     Dhis2ErrorLog,
+    extractEventIdFromTrackerImport,
     formatDhis2ErrorLogForStorage,
     getDhis2ErrorLog,
     isDhis2EventNotFoundError,
@@ -723,7 +724,7 @@ async function performDhis2Sync(
                     message = 'Event updated successfully (self-heal: relinked to DHIS2 event)';
                 } else {
                     eventResult = await createDhis2Event();
-                    eventId = eventResult.response?.importSummaries?.[0]?.reference || null;
+                    eventId = extractEventIdFromTrackerImport(eventResult);
                     if (!eventId) {
                         throw new Error('DHIS2 create event succeeded but returned no event id');
                     }
@@ -796,7 +797,7 @@ async function performDhis2Sync(
                     log.info(`First sync: Creating new event for site ${site.id}`);
                     eventResult = await createDhis2Event();
 
-                    eventId = eventResult.response?.importSummaries?.[0]?.reference || null;
+                    eventId = extractEventIdFromTrackerImport(eventResult);
                     message = 'Event created successfully (first sync)';
 
                     if (eventId) {
