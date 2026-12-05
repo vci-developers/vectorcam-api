@@ -21,6 +21,61 @@ import { buildSiteSubtreeWhere } from '../site/common';
 
 const DHIS2_SYNC_TIMEOUT_SECONDS = 300;
 
+async function isDhis2EventIdLinkedToAnotherPeriod(
+    eventId: string,
+    programStageId: string,
+    siteId: number,
+    year: number,
+    month: number
+): Promise<boolean> {
+    const row = await Dhis2SyncEvent.findOne({ where: { eventId } });
+    if (!row) {
+        return false;
+    }
+    return (
+        row.programStageId !== programStageId ||
+        row.siteId !== siteId ||
+        row.year !== year ||
+        row.month !== month
+    );
+}
+
+async function saveDhis2SyncEventRecord(params: {
+    programStageId: string;
+    siteId: number;
+    year: number;
+    month: number;
+    eventId: string;
+    trackedEntityInstanceId: string;
+    organizationUnitId: string;
+    eventDate: string;
+}): Promise<void> {
+    const existing = await Dhis2SyncEvent.findOne({
+        where: {
+            programStageId: params.programStageId,
+            siteId: params.siteId,
+            year: params.year,
+            month: params.month,
+        },
+    });
+
+    if (existing) {
+        await existing.update({
+            eventId: params.eventId,
+            trackedEntityInstanceId: params.trackedEntityInstanceId,
+            organizationUnitId: params.organizationUnitId,
+            eventDate: params.eventDate,
+            lastSyncedAt: new Date(),
+        });
+        return;
+    }
+
+    await Dhis2SyncEvent.create({
+        ...params,
+        lastSyncedAt: new Date(),
+    });
+}
+
 export const schema = {
   tags: ['DHIS2'],
   description: 'Start an async sync of VectorCam data to DHIS2',
@@ -755,6 +810,7 @@ async function performDhis2Sync(
                         message = 'Event updated successfully (re-sync)';
                         await existingSyncEvent.update({
                             lastSyncedAt: new Date(),
+                            eventDate,
                             trackedEntityInstanceId: tei.trackedEntityInstance,
                             organizationUnitId: tei.orgUnit,
                         });
@@ -775,23 +831,38 @@ async function performDhis2Sync(
                     { signal }
                 );
 
-                if (dhis2Event) {
+                let adoptOrphanedEvent =
+                    dhis2Event != null &&
+                    !(await isDhis2EventIdLinkedToAnotherPeriod(
+                        dhis2Event.event,
+                        config.dhis2.programStageId,
+                        site.id,
+                        year,
+                        month
+                    ));
+
+                if (dhis2Event && !adoptOrphanedEvent) {
+                    log.warn(
+                        `Ignoring DHIS2 event ${dhis2Event.event} on ${eventDate} for site ${site.id} — already linked to another sync period`
+                    );
+                }
+
+                if (adoptOrphanedEvent && dhis2Event) {
                     log.info(`Found orphaned event ${dhis2Event.event} in DHIS2, updating and saving to local database`);
                     eventResult = await updateDhis2Event(dhis2Event.event);
 
                     eventId = dhis2Event.event;
                     message = 'Event updated successfully (recovered from DHIS2)';
 
-                    await Dhis2SyncEvent.create({
+                    await saveDhis2SyncEventRecord({
                         programStageId: config.dhis2.programStageId,
                         siteId: site.id,
                         year,
                         month,
-                        eventId,
+                        eventId: dhis2Event.event,
                         trackedEntityInstanceId: tei.trackedEntityInstance,
                         organizationUnitId: tei.orgUnit,
                         eventDate,
-                        lastSyncedAt: new Date(),
                     });
                 } else {
                     log.info(`First sync: Creating new event for site ${site.id}`);
@@ -801,7 +872,7 @@ async function performDhis2Sync(
                     message = 'Event created successfully (first sync)';
 
                     if (eventId) {
-                        await Dhis2SyncEvent.create({
+                        await saveDhis2SyncEventRecord({
                             programStageId: config.dhis2.programStageId,
                             siteId: site.id,
                             year,
@@ -810,7 +881,6 @@ async function performDhis2Sync(
                             trackedEntityInstanceId: tei.trackedEntityInstance,
                             organizationUnitId: tei.orgUnit,
                             eventDate,
-                            lastSyncedAt: new Date(),
                         });
                     }
                 }
